@@ -1,0 +1,359 @@
+// ECLIPSE RISING - Boss Manager & AI Behaviours
+
+import { characterRenderer } from "./characterRenderer.js";
+
+export const BossList = {
+    1: {
+        id: 1,
+        name: "The Bone Warden",
+        title: "Keeper of the Hollow Tomb",
+        lore: "An ancient undead knight bound to defend the runic gate. He wields the heavy Soul Cleaver.",
+        difficulty: "Easy",
+        targetSpells: 15,
+        maxHp: 45,
+        maxArmor: 0,
+        portraitClass: "warden",
+        spellsAllowed: ["Iron Roots", "Left Fang", "Right Fang", "Storm Wings", "Heaven's Gate"],
+        attackSpeedScale: 1.0,
+        rageGainRate: 2,
+        color: "#6b7280" // Grey
+    },
+    2: {
+        id: 2,
+        name: "The Plague Warlord",
+        title: "Vessel of Rotting Decay",
+        lore: "A mutated behemoth carrying toxic spores. His slam shakes the earth, spreading disease.",
+        difficulty: "Medium",
+        targetSpells: 25,
+        maxHp: 80,
+        maxArmor: 15,
+        portraitClass: "brute",
+        spellsAllowed: ["Iron Roots", "Left Fang", "Right Fang", "Storm Wings", "Heaven's Gate"],
+        attackSpeedScale: 1.2,
+        rageGainRate: 3,
+        color: "#15803d"
+    },
+    3: {
+        id: 3,
+        name: "The Void Reaper",
+        title: "Shadow of the Obsidian Rift",
+        lore: "A swift assassin blending with the dark. He slides between rifts, slashing dual scythes.",
+        difficulty: "Hard",
+        targetSpells: 35,
+        maxHp: 130,
+        maxArmor: 30,
+        portraitClass: "reaper",
+        spellsAllowed: ["Iron Roots", "Left Fang", "Right Fang", "Storm Wings", "Heaven's Gate"],
+        attackSpeedScale: 1.5,
+        rageGainRate: 4,
+        color: "#4f46e5" // Indigo
+    },
+    4: {
+        id: 4,
+        name: "The Eclipse King",
+        title: "Sovereign of the Dying Sun",
+        lore: "The ancient cosmic king who forged the shattering eclipse. Commands gravity, meteors and fire.",
+        difficulty: "Extreme",
+        targetSpells: 50,
+        maxHp: 200,
+        maxArmor: 50,
+        portraitClass: "king",
+        spellsAllowed: ["Iron Roots", "Left Fang", "Right Fang", "Storm Wings", "Heaven's Gate"],
+        attackSpeedScale: 1.8,
+        rageGainRate: 5,
+        color: "#dc2626" // Red
+    }
+};
+
+class BossManager {
+    constructor() {
+        this.currentBoss = null;
+        this.hp = 100;
+        this.armor = 100;
+        this.rage = 0;
+
+        // Boss State Machine: 'spawning', 'idle', 'windup', 'striking', 'hit', 'stunned', 'death'
+        this.state = 'spawning';
+
+        this.attackTimer = 0;
+        this.currentAttack = null; // 'light', 'heavy', 'ultimate'
+        this.actionProgress = 0; // 0 to 1 during windup
+        this.lastTime = 0;
+        this.phase = 1; // boss phase changes at 50% HP
+    }
+
+    setupBoss(bossId) {
+        const bossConfig = BossList[bossId];
+        if (!bossConfig) return;
+
+        this.currentBoss = bossConfig;
+        this.hp = bossConfig.maxHp;
+        this.armor = bossConfig.maxArmor;
+        this.rage = 0;
+        this.state = 'spawning';
+        this.attackTimer = 0;
+        this.currentAttack = null;
+        this.actionProgress = 0;
+        this.phase = 1;
+        this.lastTime = performance.now();
+        this._failsafeTimerStarted = false;
+        this.hitbox = {};
+        this.lastDamageDealt = 0;
+
+        // Auto-transition from spawning to idle after intro
+        setTimeout(() => {
+            if (this.state === 'spawning') this.state = 'idle';
+        }, 2200);
+    }
+
+    // Applies damage to boss shield/HP with weakening mechanics.
+    takeDamage(amount) {
+        const hpBefore = this.hp;
+        if (this.hp <= 0) {
+            return {
+                hpBefore: 0,
+                hpAfter: 0,
+                amount: amount,
+                armorAbsorbed: 0,
+                actualDamage: 0
+            };
+        }
+
+        let actualDamage = amount;
+        const hpRatio = this.hp / this.currentBoss.maxHp;
+
+        // Boss Weakening: Vulnerable state (25% - 0% HP) -> +50% bonus damage (Task 4)
+        let damageMultiplier = 1.0;
+        if (hpRatio <= 0.25) {
+            damageMultiplier = 1.5;
+        }
+        actualDamage = actualDamage * damageMultiplier;
+
+        let armorAbsorbed = 0;
+        if (this.armor > 0) {
+            let armorDamage = amount * 0.8;
+            // Boss Weakening: Armor reduced (75% - 50% HP) -> double armor damage (Task 4)
+            if (hpRatio <= 0.75) {
+                armorDamage = armorDamage * 2.0;
+            }
+            this.armor -= armorDamage;
+            if (this.armor < 0) this.armor = 0;
+
+            const originalActualDamage = actualDamage;
+            actualDamage = actualDamage * 0.5;
+            armorAbsorbed = originalActualDamage - actualDamage;
+        }
+
+        this.hp -= actualDamage;
+        if (this.hp <= 0) {
+            this.hp = 0;
+            this.state = 'death';
+
+            // Stop all boss attacks and AI
+            this.currentAttack = null;
+            this.actionProgress = 0;
+            this.attackTimer = 0;
+            this.hitbox = null; // Remove boss hitbox
+
+            // Trigger death animation
+            characterRenderer.triggerBossDeath();
+
+            // Start failsafe timer
+            if (!this._failsafeTimerStarted) {
+                this._failsafeTimerStarted = true;
+                setTimeout(() => {
+                    if (window.game && !window.game._battleEnded) {
+                        window.triggerVictory();
+                    }
+                }, 1000);
+            }
+        }
+        const hpAfter = this.hp;
+
+        this.lastDamageDealt = actualDamage;
+
+        if (this.hp <= 0) {
+            return {
+                hpBefore,
+                hpAfter,
+                amount,
+                armorAbsorbed,
+                actualDamage
+            };
+        }
+
+        // Phase 2 trigger at 50% HP
+        if (this.hp <= 50 && this.phase === 1) {
+            this.phase = 2;
+            this.rage += 30;
+            if (this.rage > 100) this.rage = 100;
+        }
+
+        // Boss Weakening: Stagger chance checks (Task 4)
+        if (this.state === 'windup' || this.state === 'idle') {
+            let shouldStun = false;
+            let stunDuration = 600;
+
+            if (this.state === 'windup') {
+                shouldStun = true; // Windup is always interrupted
+                stunDuration = 1500;
+            } else if (this.state === 'idle') {
+                let staggerChance = 0.1; // 10% base
+                if (hpRatio <= 0.5 && hpRatio > 0.25) {
+                    staggerChance = 0.4; // 40% chance in 50%-25% HP range
+                    stunDuration = 1000;
+                } else if (hpRatio <= 0.25) {
+                    staggerChance = 0.6; // 60% chance in 25%-0% HP range
+                    stunDuration = 1200;
+                }
+                if (Math.random() < staggerChance) {
+                    shouldStun = true;
+                }
+            }
+
+            if (shouldStun) {
+                this.state = 'stunned';
+                this.currentAttack = null;
+                this.actionProgress = 0;
+                setTimeout(() => {
+                    if (this.hp <= 0) return;
+                    if (this.state === 'stunned') this.state = 'idle';
+                }, stunDuration);
+            } else {
+                this.state = 'hit';
+                setTimeout(() => {
+                    if (this.hp <= 0) return;
+                    if (this.state === 'hit') this.state = 'idle';
+                }, 600);
+            }
+        }
+
+        return {
+            hpBefore,
+            hpAfter,
+            amount,
+            armorAbsorbed,
+            actualDamage
+        };
+    }
+
+    // Update boss behaviors and timers
+    update(timestamp, playerLevel) {
+        const delta = (timestamp - this.lastTime) / 1000;
+        this.lastTime = timestamp;
+
+        if (this.state === 'death' || this.state === 'spawning' || this.hp <= 0) return;
+
+        // Rage slowly increments over time
+        if (this.state === 'idle') {
+            const rageIncrement = this.currentBoss.rageGainRate * delta;
+            this.rage = Math.min(100, this.rage + rageIncrement);
+
+            // Speed scales up as Boss HP drops
+            const hpPercentage = this.hp / this.currentBoss.maxHp;
+            const speedModifier = 1.0 + (1.0 - hpPercentage) * 0.5; // up to 50% faster attacks
+            const finalSpeed = this.currentBoss.attackSpeedScale * speedModifier;
+
+            this.attackTimer += delta * finalSpeed;
+
+            // Check if ready to initiate an attack
+            // Normal attack cooldown is ~6 seconds
+            const attackCooldown = 6.0;
+            if (this.attackTimer >= attackCooldown) {
+                this.attackTimer = 0;
+                this.initiateAttack();
+            }
+        } else if (this.state === 'windup') {
+            // Advance windup progress
+            // Light attack is 2s windup, Heavy is 3.5s, Ultimate is 5s
+            let windupDuration = 2.0;
+            if (this.currentAttack === 'heavy') windupDuration = 3.5;
+            if (this.currentAttack === 'ultimate') windupDuration = 5.0;
+
+            this.actionProgress += delta / windupDuration;
+
+            if (this.actionProgress >= 1.0) {
+                this.executeAttack();
+            }
+        }
+    }
+
+    initiateAttack() {
+        this.state = 'windup';
+        this.actionProgress = 0;
+
+        // Choose attack type:
+        // Ultimate triggers if rage is 100
+        // Heavy triggers 30% of the time
+        // Light is default
+        if (this.rage >= 100) {
+            this.currentAttack = 'ultimate';
+            this.rage = 0; // reset rage
+        } else if (Math.random() < 0.35) {
+            this.currentAttack = 'heavy';
+        } else {
+            this.currentAttack = 'light';
+        }
+    }
+
+    executeAttack() {
+        this.state = 'striking';
+        this.actionProgress = 0;
+
+        // Damage per attack type
+        let attackDamage = 10;
+        if (this.currentAttack === 'heavy') attackDamage = 20;
+        if (this.currentAttack === 'ultimate') attackDamage = 35;
+
+        // Tell characterRenderer to play attack animation;
+        // actual damage fires at the impact frame inside characterRenderer._loop()
+        characterRenderer.startBossAttack(this.currentAttack, attackDamage);
+    }
+
+    // Interrupts boss windup if the player casts a spell successfully!
+    interrupt() {
+        // Reset the boss's attack timer to 0 on successful spell completion (Task 1 Root Cause Fix)
+        this.attackTimer = 0;
+
+        if (this.state === 'windup') {
+            this.state = 'stunned';
+            this.currentAttack = null;
+            this.actionProgress = 0;
+
+            // Interrupt duration
+            setTimeout(() => {
+                if (this.hp <= 0) return;
+                if (this.state === 'stunned') {
+                    this.state = 'idle';
+                }
+            }, 1500);
+            return true;
+        }
+        return false;
+    }
+
+    // Forces boss to execute an attack immediately on mismatch (Task 2)
+    forceAttack() {
+        this.state = 'windup';
+        this.actionProgress = 0.99; // force immediate execute
+        this.currentAttack = Math.random() < 0.35 ? 'heavy' : 'light';
+        this.executeAttack();
+    }
+
+    // Staggers boss temporarily for 15-streak (Task 3)
+    stagger(duration = 2000) {
+        this.state = 'stunned';
+        this.currentAttack = null;
+        this.actionProgress = 0;
+        this.attackTimer = 0;
+        setTimeout(() => {
+            if (this.hp <= 0) return;
+            if (this.state === 'stunned') {
+                this.state = 'idle';
+            }
+        }, duration);
+    }
+}
+
+export const bossManager = new BossManager();
+export default bossManager;

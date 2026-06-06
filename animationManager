@@ -1,0 +1,445 @@
+// ECLIPSE RISING - Particle VFX & Background Animation Engine
+// Handles: ambient eclipse bg, VFX particle overlay, damage numbers, character select previews
+
+class Particle {
+    constructor(x, y, color, size, vx, vy, life, gravity = 0) {
+        this.x = x; this.y = y;
+        this.color = color;
+        this.size = size;
+        this.vx = vx; this.vy = vy;
+        this.maxLife = life; this.life = life;
+        this.gravity = gravity;
+        this.alpha = 1.0;
+    }
+    update(dt) {
+        this.vy += this.gravity * dt;
+        this.x += this.vx * dt;
+        this.y += this.vy * dt;
+        this.life -= dt;
+        this.alpha = Math.max(0, this.life / this.maxLife);
+    }
+    draw(ctx) {
+        ctx.save();
+        ctx.globalAlpha = this.alpha * 0.85;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+        ctx.fillStyle = this.color;
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = this.color;
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+class DamageNumber {
+    constructor(x, y, text, color, size = 28) {
+        this.x = x + (Math.random() - 0.5) * 60;
+        this.y = y;
+        this.text = text; this.color = color; this.size = size;
+        this.vy = -80;
+        this.life = 1.4; this.maxLife = 1.4;
+    }
+    update(dt) {
+        this.y += this.vy * dt;
+        this.vy *= 0.96;
+        this.life -= dt;
+    }
+    draw(ctx) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, this.life / this.maxLife);
+        ctx.font = `bold ${this.size}px 'Cinzel', serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = this.color;
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 4;
+        ctx.strokeText(this.text, this.x, this.y);
+        ctx.fillText(this.text, this.x, this.y);
+        ctx.restore();
+    }
+}
+
+class AnimationManager {
+    constructor() {
+        // Background canvas (ambient eclipse)
+        this.bgCanvas = null;
+        this.bgCtx = null;
+        this.bgEmbers = [];
+
+        // VFX overlay canvas (particles on top of 3D scene)
+        this.arenaCanvas = null;
+        this.arenaCtx = null;
+        this.particles = [];
+        this.damageNumbers = [];
+
+        // Timestamps
+        this.lastBgTime = 0;
+    }
+
+    // Called once on game start — bg canvas only
+    init(bgCanvasId, _arenaCanvasId) {
+        this.bgCanvas = document.getElementById(bgCanvasId);
+        if (!this.bgCanvas) return;
+        this.bgCtx = this.bgCanvas.getContext("2d");
+        this._resizeBg();
+        window.addEventListener("resize", () => this._resizeBg());
+
+        // Spawn ambient embers
+        for (let i = 0; i < 55; i++) {
+            this.bgEmbers.push({
+                x: Math.random() * this.bgCanvas.width,
+                y: Math.random() * this.bgCanvas.height,
+                size: Math.random() * 1.8 + 0.6,
+                vy: -(Math.random() * 18 + 4),
+                vx: Math.random() * 8 - 4,
+                alpha: Math.random() * 0.6 + 0.2,
+            });
+        }
+    }
+
+    // Called when entering battle — sets up VFX overlay canvas
+    initArena(arenaCanvasId) {
+        this.arenaCanvas = document.getElementById(arenaCanvasId);
+        if (!this.arenaCanvas) return;
+        this.arenaCtx = this.arenaCanvas.getContext("2d");
+        this._resizeArena();
+        window.addEventListener("resize", () => this._resizeArena());
+        this.particles = [];
+        this.damageNumbers = [];
+    }
+
+    _resizeBg() {
+        if (this.bgCanvas) {
+            this.bgCanvas.width = window.innerWidth;
+            this.bgCanvas.height = window.innerHeight;
+        }
+    }
+
+    _resizeArena() {
+        if (this.arenaCanvas && this.arenaCanvas.parentElement) {
+            this.arenaCanvas.width = this.arenaCanvas.parentElement.clientWidth;
+            this.arenaCanvas.height = this.arenaCanvas.parentElement.clientHeight;
+        }
+    }
+
+    // ─── BACKGROUND ECLIPSE ANIMATION ─────────────────────
+    updateBg(timestamp) {
+        if (!this.bgCanvas) return;
+        const ctx = this.bgCtx;
+        const t = timestamp / 1000;
+        const dt = 1 / 60;
+
+        ctx.clearRect(0, 0, this.bgCanvas.width, this.bgCanvas.height);
+
+        // Deep space gradient
+        const grad = ctx.createRadialGradient(
+            this.bgCanvas.width / 2, this.bgCanvas.height / 2, 30,
+            this.bgCanvas.width / 2, this.bgCanvas.height / 2, this.bgCanvas.width / 1.1
+        );
+        grad.addColorStop(0, '#0a0510');
+        grad.addColorStop(1, '#020005');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, this.bgCanvas.width, this.bgCanvas.height);
+
+        // Solar corona
+        const cx = this.bgCanvas.width / 2;
+        const cy = this.bgCanvas.height * 0.38;
+        const coronaGrad = ctx.createRadialGradient(cx, cy, 55, cx, cy, 170);
+        coronaGrad.addColorStop(0, 'rgba(179,143,84,0.35)');
+        coronaGrad.addColorStop(0.4, 'rgba(219,153,50,0.1)');
+        coronaGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 170, 0, Math.PI * 2);
+        ctx.fillStyle = coronaGrad;
+        ctx.fill();
+        ctx.restore();
+
+        // Wavy corona rings
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        for (let r = 0; r < 5; r++) {
+            ctx.strokeStyle = `rgba(232,201,155,${0.05 + r * 0.01})`;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            for (let a = 0; a < Math.PI * 2; a += 0.04) {
+                const wave = Math.sin(a * 10 + t * 1.8 + r * 1.2) * 5;
+                const rad = 68 + wave + r * 6;
+                const lx = cx + Math.cos(a) * rad;
+                const ly = cy + Math.sin(a) * rad;
+                a === 0 ? ctx.moveTo(lx, ly) : ctx.lineTo(lx, ly);
+            }
+            ctx.closePath();
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        // Black eclipse disc
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 66, 0, Math.PI * 2);
+        ctx.fillStyle = '#000';
+        ctx.shadowBlur = 35;
+        ctx.shadowColor = 'rgba(179,143,84,0.85)';
+        ctx.fill();
+        ctx.restore();
+
+        // Floating ember particles
+        this.bgEmbers.forEach(emb => {
+            emb.y += emb.vy * dt;
+            emb.x += emb.vx * dt;
+            if (emb.y < -10) {
+                emb.y = this.bgCanvas.height + 10;
+                emb.x = Math.random() * this.bgCanvas.width;
+            }
+            if (emb.x < 0 || emb.x > this.bgCanvas.width) emb.vx *= -1;
+
+            ctx.save();
+            ctx.globalAlpha = emb.alpha * 0.5;
+            ctx.fillStyle = 'rgba(232,201,155,0.7)';
+            ctx.beginPath();
+            ctx.arc(emb.x, emb.y, emb.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        });
+    }
+
+    // ─── VFX OVERLAY UPDATE (battle) ──────────────────────
+    updateVFX(timestamp) {
+        if (!this.arenaCanvas || !this.arenaCtx) return;
+        const ctx = this.arenaCtx;
+        const dt = 1 / 60;
+        const w = this.arenaCanvas.width;
+        const h = this.arenaCanvas.height;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Update + draw particles
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+            const p = this.particles[i];
+            p.update(dt);
+            p.draw(ctx);
+            if (p.life <= 0) this.particles.splice(i, 1);
+        }
+
+        // Update + draw damage numbers
+        for (let i = this.damageNumbers.length - 1; i >= 0; i--) {
+            const d = this.damageNumbers[i];
+            d.update(dt);
+            d.draw(ctx);
+            if (d.life <= 0) this.damageNumbers.splice(i, 1);
+        }
+    }
+
+    // ─── VFX EMITTERS ─────────────────────────────────────
+    emitSpellImpact(color, damage) {
+        const w = this.arenaCanvas ? this.arenaCanvas.width : window.innerWidth;
+        const h = this.arenaCanvas ? this.arenaCanvas.height : window.innerHeight;
+        // Impact position — right side (boss area) ~70% across
+        const x = w * 0.68 + (Math.random() - 0.5) * 40;
+        const y = h * 0.45 + (Math.random() - 0.5) * 40;
+
+        // Burst particles
+        for (let i = 0; i < 30; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = Math.random() * 200 + 80;
+            this.particles.push(new Particle(
+                x, y, color,
+                Math.random() * 5 + 2,
+                Math.cos(angle) * speed,
+                Math.sin(angle) * speed - 40,
+                Math.random() * 0.5 + 0.3,
+                200
+            ));
+        }
+
+        // Damage number
+        if (damage != null) {
+            this.damageNumbers.push(new DamageNumber(x, y - 20, `-${damage}`, color, 30));
+        }
+    }
+
+    emitBloodBurst(color) {
+        const w = this.arenaCanvas ? this.arenaCanvas.width : window.innerWidth;
+        const h = this.arenaCanvas ? this.arenaCanvas.height : window.innerHeight;
+        const x = w * 0.28;
+        const y = h * 0.45;
+
+        for (let i = 0; i < 22; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = Math.random() * 160 + 60;
+            this.particles.push(new Particle(
+                x, y, color,
+                Math.random() * 4 + 2,
+                Math.cos(angle) * speed,
+                Math.sin(angle) * speed - 30,
+                Math.random() * 0.4 + 0.25,
+                300
+            ));
+        }
+    }
+
+    emitHealBurst(color) {
+        const w = this.arenaCanvas ? this.arenaCanvas.width : window.innerWidth;
+        const h = this.arenaCanvas ? this.arenaCanvas.height : window.innerHeight;
+        const x = w * 0.28;
+        const y = h * 0.55;
+
+        for (let i = 0; i < 20; i++) {
+            this.particles.push(new Particle(
+                x + (Math.random() - 0.5) * 60,
+                y,
+                color,
+                Math.random() * 3 + 2,
+                (Math.random() - 0.5) * 60,
+                -(Math.random() * 120 + 40),
+                Math.random() * 0.7 + 0.4,
+                0
+            ));
+        }
+    }
+
+    // ─── CHARACTER SELECT PREVIEWS ─────────────────────────
+    renderPreview(canvasId, charType, timestamp) {
+        const canvas = document.getElementById(canvasId);
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const t = timestamp / 1000;
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Dark background gradient
+        const bg = ctx.createLinearGradient(0, 0, 0, h);
+        bg.addColorStop(0, 'rgba(5,3,10,0.95)');
+        bg.addColorStop(1, 'rgba(10,6,20,0.7)');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        const cx = w / 2;
+        const sway = Math.sin(t * 3.2) * 4;
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath();
+        ctx.ellipse(cx, h - 30, 36, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(cx, h / 2 + sway);
+
+        if (charType === "knight") {
+            this._drawKnightPreview(ctx, t, sway, h);
+        } else {
+            this._drawSorceressPreview(ctx, t, sway, h);
+        }
+
+        ctx.restore();
+    }
+
+    _drawKnightPreview(ctx, t, sway, h) {
+        // Greatsword
+        ctx.save();
+        ctx.translate(22, -18);
+        ctx.rotate(Math.PI / 7 + Math.sin(t * 1.5) * 0.03);
+        ctx.fillStyle = '#c5cfd8';
+        ctx.fillRect(-3, -70, 7, 75);
+        ctx.fillStyle = '#c5a45a';
+        ctx.fillRect(-11, 3, 22, 6);
+        ctx.fillRect(-2, 9, 5, 14);
+        ctx.restore();
+
+        // Helmet
+        ctx.fillStyle = '#252018';
+        ctx.strokeStyle = '#c5a45a';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, -58, 16, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.shadowBlur = 8; ctx.shadowColor = '#ef4444';
+        ctx.fillRect(-8, -62, 16, 3);
+        ctx.shadowBlur = 0;
+
+        // Torso
+        ctx.fillStyle = '#3d4754';
+        ctx.strokeStyle = '#c5a45a';
+        ctx.beginPath();
+        ctx.moveTo(-16, -36); ctx.lineTo(16, -36); ctx.lineTo(11, 10); ctx.lineTo(-11, 10);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+
+        // Gold chest emblem
+        ctx.fillStyle = '#ffd97d';
+        ctx.shadowBlur = 6; ctx.shadowColor = '#ffd97d';
+        ctx.beginPath(); ctx.arc(0, -14, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+
+        // Arms
+        ctx.strokeStyle = '#3d4754'; ctx.lineWidth = 6;
+        _line(ctx, -16, -30, -26, 2);
+        _line(ctx, 16, -30, 26, 2);
+
+        // Legs
+        ctx.strokeStyle = '#252018'; ctx.lineWidth = 6;
+        _line(ctx, -8, 10, -12, 80 + sway);
+        _line(ctx, 8, 10, 12, 80 + sway);
+    }
+
+    _drawSorceressPreview(ctx, t, sway, h) {
+        // Orbiting cosmos spheres
+        for (let i = 0; i < 3; i++) {
+            const a = t * 3.5 + i * (Math.PI * 2 / 3);
+            const sx = Math.cos(a) * 34;
+            const sy = Math.sin(a) * 14 - 22;
+            ctx.fillStyle = 'rgba(168,85,247,0.85)';
+            ctx.shadowBlur = 12; ctx.shadowColor = '#c084fc';
+            ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        // Staff
+        ctx.save();
+        ctx.translate(-22, 8);
+        ctx.rotate(-Math.PI / 14 + Math.sin(t * 2) * 0.03);
+        ctx.strokeStyle = '#6b3a1f'; ctx.lineWidth = 4;
+        _line(ctx, 0, -58, 0, 72 + sway);
+        ctx.fillStyle = '#c084fc';
+        ctx.shadowBlur = 14; ctx.shadowColor = '#8b5cf6';
+        ctx.beginPath(); ctx.arc(0, -60, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.restore();
+
+        // Hood
+        ctx.fillStyle = '#2d0d5e';
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(0, -48, 15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#c084fc';
+        ctx.shadowBlur = 6; ctx.shadowColor = '#c084fc';
+        ctx.beginPath(); ctx.arc(-5, -48, 2.5, 0, Math.PI * 2);
+        ctx.arc(5, -48, 2.5, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+
+        // Robe
+        ctx.fillStyle = '#1a1740';
+        ctx.strokeStyle = '#7c3aed'; ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-13, -30); ctx.lineTo(13, -30);
+        ctx.lineTo(22, 80 + sway); ctx.lineTo(-22, 80 + sway);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+
+        // Arms
+        ctx.strokeStyle = '#2d0d5e'; ctx.lineWidth = 4;
+        _line(ctx, -13, -24, -20, 10);
+        _line(ctx, 13, -24, 20, 10);
+    }
+}
+
+// ─── HELPERS ──────────────────────────────────────────────
+function _line(ctx, x1, y1, x2, y2) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+}
+
+export const animationManager = new AnimationManager();
+export default animationManager;

@@ -1,0 +1,773 @@
+// ECLIPSE RISING — Character Renderer v8
+// Mechanic spec (locked):
+//   PLAYER:
+//     • Idle_*.glb   → loops always between actions
+//     • Hold_*.glb   → loops while key is held (female only; male stays Idle until GLB added)
+//     • cast_*.glb   → plays ONCE on key release (after hold met), damage fires at PLAYER_IMPACT_TIME
+//     • hit_*.glb    → plays ONCE when boss deals damage, returns to Idle
+//     • death_*.glb  → plays ONCE on death, freezes last frame
+//     • Victory_*.glb→ plays ONCE on win, loops
+//   BOSS:
+//     • taunt.glb    → loops ONLY during the spawning intro (≈2s), then freezes on last frame
+//     • windup.glb   → loops while boss is charging (player can interrupt within this window)
+//     • attack.glb   → plays ONCE if not interrupted; damage fires at BOSS_IMPACT_TIME; then freeze
+//     • hitstagger   → plays ONCE on EVERY successful player spell; returns to freeze
+//     • death.glb    → plays ONCE, freezes last frame; Victory screen shown after 2.5s
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { combatManager } from './combatManager.js';
+import { bossManager } from './bossManager.js';
+
+// ─── ASSET PATHS ──────────────────────────────────────────────────────────────
+const BOSS_CFG = {
+    1: { prefix: 'bone_warden', posX: 2.5, bossH: 1.90, lightColor: 0x99bbff, glowColor: 0x5577cc },
+    2: { prefix: 'plague_warlord', posX: 1.6, bossH: 2.10, lightColor: 0x44ff88, glowColor: 0x22aa44 },
+    3: { prefix: 'void_reaper', posX: 1.5, bossH: 1.90, lightColor: 0xcc66ff, glowColor: 0x8833cc },
+    4: { prefix: 'eclipse_king', posX: 1.7, bossH: 2.20, lightColor: 0xff7733, glowColor: 0xff4400 },
+};
+
+// Player animation file map per gender
+const PLAYER_FILES = {
+    male: {
+        idle: 'Idle_male.glb',
+        hold: null,                  // No hold GLB yet — stays on Idle while charging
+        cast: 'cast_spell_male.glb',
+        hit: 'male_hit_react.glb',
+        death: 'male_death.glb',
+        victory: 'Victory_male.glb',
+    },
+    female: {
+        idle: 'Idle_female.glb',
+        hold: 'Hold_spell_female.glb',
+        cast: 'cast_spell_female.glb',
+        hit: 'Hit To Body.glb',
+        death: 'female_death.glb',
+        victory: 'Victory_female.glb',
+    },
+};
+
+// Boss clips to pre-load (all except taunt which loads with the model)
+const BOSS_EXTRA_CLIPS = ['windup', 'attack', 'hitstagger', 'death'];
+
+// Damage impact frames (seconds into the animation)
+const PLAYER_IMPACT_TIME = 1.1;
+const BOSS_IMPACT_TIMES = {
+    bone_warden: 0.45,
+    plague_warlord: 0.45,
+    void_reaper: 1.20,
+    eclipse_king: 0.45,
+};
+
+// ─── WORLD-SPACE Y EXTENTS ────────────────────────────────────────────────────
+const _v3 = new THREE.Vector3();
+function worldYExtents(root) {
+    root.updateMatrixWorld(true);
+    let lo = Infinity, hi = -Infinity;
+    root.traverse(c => {
+        const geo = c.geometry;
+        if (!geo || !geo.attributes.position) return;
+        const pos = geo.attributes.position;
+        const mat = c.matrixWorld;
+        for (let i = 0; i < pos.count; i++) {
+            _v3.fromBufferAttribute(pos, i).applyMatrix4(mat);
+            if (_v3.y < lo) lo = _v3.y;
+            if (_v3.y > hi) hi = _v3.y;
+        }
+    });
+    if (!isFinite(lo) || !isFinite(hi) || hi === lo) { lo = 0; hi = 1; }
+    return { lo, hi, h: hi - lo };
+}
+
+// ─── SELECTION SCREEN PREVIEW ─────────────────────────────────────────────────
+class PreviewObject {
+    constructor(canvas, gender, targetH, rotY) {
+        this.canvas = canvas;
+        this.gender = gender;
+        this.targetH = targetH;
+        this.rotY = rotY;
+        this.scene = null; this.camera = null; this.renderer = null;
+        this.mixer = null; this.model = null;
+        this.clock = new THREE.Clock();
+        this.baseY = 0;
+        this._init();
+    }
+
+    _init() {
+        const W = this.canvas.width, H = this.canvas.height;
+        this.scene = new THREE.Scene();
+        this.camera = new THREE.PerspectiveCamera(45, W / H, 0.01, 100);
+        this.camera.position.set(0, 0.9, 2.2);
+        this.camera.lookAt(0, 0.8, 0);
+
+        this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true });
+        this.renderer.setSize(W, H, false);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        this.scene.add(new THREE.AmbientLight(0xffffff, 4.0));
+        const key = new THREE.DirectionalLight(0xffffff, 3.0);
+        key.position.set(1, 3, 2); key.castShadow = true;
+        key.shadow.mapSize.set(512, 512); this.scene.add(key);
+        const rim = new THREE.DirectionalLight(0xff8833, 1.5);
+        rim.position.set(-1, 2, -2); this.scene.add(rim);
+
+        const floor = new THREE.Mesh(
+            new THREE.PlaneGeometry(5, 5),
+            new THREE.ShadowMaterial({ opacity: 0.35 })
+        );
+        floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+        this.scene.add(floor);
+
+        const f = PLAYER_FILES[this.gender];
+        const loader = new GLTFLoader();
+        loader.load(`assets/characters/${this.gender}/${f.idle}`, gltf => {
+            this.model = gltf.scene;
+            this.model.traverse(c => {
+                if (!c.isMesh && !c.isSkinnedMesh) return;
+                c.castShadow = c.receiveShadow = true;
+                c.frustumCulled = false;
+                const ms = Array.isArray(c.material) ? c.material : [c.material];
+                ms.forEach(m => { if (!m) return; m.needsUpdate = true; m.depthTest = true; m.depthWrite = true; });
+            });
+            this.model.scale.setScalar(1.0); this.model.position.set(0, 0, 0); this.model.rotation.set(0, 0, 0);
+            const { lo, h } = worldYExtents(this.model);
+            const scale = h > 0.001 ? Math.min(Math.max(this.targetH / h, 0.0001), 10000) : 1.0;
+            this.model.scale.setScalar(scale);
+            this.baseY = Math.max(0, -(lo * scale));
+            this.model.position.set(0, this.baseY, 0);
+            this.model.rotation.y = this.rotY;
+            this.scene.add(this.model);
+            this.mixer = new THREE.AnimationMixer(this.model);
+            if (gltf.animations[0]) {
+                const a = this.mixer.clipAction(gltf.animations[0]);
+                a.setLoop(THREE.LoopRepeat); a.play();
+            }
+        });
+    }
+
+    update() {
+        const dt = this.clock.getDelta(), t = this.clock.getElapsedTime();
+        if (this.mixer) this.mixer.update(dt);
+        if (this.model) {
+            this.model.rotation.y = this.rotY + t * 0.45;
+            this.model.position.y = this.baseY + Math.sin(t * 1.6) * 0.012;
+        }
+        this.renderer.render(this.scene, this.camera);
+    }
+
+    resize() {
+        const W = this.canvas.clientWidth, H = this.canvas.clientHeight;
+        this.camera.aspect = W / H; this.camera.updateProjectionMatrix();
+        this.renderer.setSize(W, H, false);
+    }
+
+    destroy() { this.renderer?.dispose(); }
+}
+
+// ─── MAIN BATTLE RENDERER ─────────────────────────────────────────────────────
+class CharacterRenderer {
+    constructor() {
+        // Three.js core
+        this.scene = null; this.camera = null; this.renderer = null;
+        this.loader = new GLTFLoader(); this.clock = new THREE.Clock();
+
+        // Player
+        this.pGroup = null; this.pMixer = null;
+        this.pAnims = {};   // { idle, hold, cast, hit, death, victory }
+        this.pState = 'idle';
+        this.pBaseY = 0;
+        this.pGender = 'male';
+
+        // Boss
+        this.bGroup = null; this.bMixer = null;
+        this.bAnims = {};   // { taunt, windup, attack, hitstagger, death }
+        this.bState = 'idle';
+        this.bBaseY = 0;
+        this.bossId = 1;
+
+        // Lights / FX
+        this.bossLight = null; this.playerLight = null;
+        this.raf = null; this.shakeAmt = 0; this.shakeDur = 0; this.hitStop = 0;
+
+        // Pending combat events (resolved at exact animation impact frames)
+        this.pendingPlayerAttack = null;  // { spellName, damage, resolved }
+        this.pendingBossAttack = null;  // { attackType, damage, resolved }
+
+        // Boss post-taunt freeze flag
+        this.bossIntroOver = false;       // true after spawning taunt finishes
+
+        // Load counter
+        this.done = 0; this.total = 0; this.cb = null;
+
+        // Selection previews
+        this.previews = [];
+        this.previewRaf = null;
+        this.previewResizeHandler = null;
+
+        // Diagnostics
+        this.diagnosticsEnabled = false;
+        this.lastDiagTime = 0;
+
+        this.canvasEl = null;
+    }
+
+    // ── PUBLIC: INIT ──────────────────────────────────────────────────────────
+    init(canvasId, gender, bossId, onLoaded) {
+        console.log(`[CR] init() → canvas=${canvasId}, gender=${gender}, bossId=${bossId}`);
+        this.canvasEl = document.getElementById(canvasId);
+        if (!this.canvasEl) {
+            console.error('[CR] ABORT: canvas not found:', canvasId);
+            onLoaded?.(); return;
+        }
+        console.log(`[CR] canvas clientSize=${this.canvasEl.clientWidth}×${this.canvasEl.clientHeight}`);
+
+        this.pGender = gender || 'male';
+        this.bossId = bossId || 1;
+        this.cb = onLoaded;
+        this.total = 2; this.done = 0;      // player batch + boss batch
+        this.bossIntroOver = false;
+        this.pendingPlayerAttack = null;
+        this.pendingBossAttack = null;
+
+        console.log('[CR] Building scene...');
+        this._scene();
+        console.log('[CR] Adding lights...');
+        this._lights();
+        console.log('[CR] Building floor...');
+        this._floor();
+        console.log('[CR] Loading background...');
+        this._bg();
+        console.log('[CR] Loading player GLBs...');
+        this._loadPlayer(this.pGender);
+        console.log('[CR] Loading boss GLBs...');
+        this._loadBoss(this.bossId);
+        console.log('[CR] Starting render loop...');
+        this._loop();
+    }
+
+    _onBatchDone() { if (++this.done >= this.total) { console.log('[CR] All GLBs loaded ✓'); this.cb?.(); } }
+
+    // ── SCENE / RENDERER ──────────────────────────────────────────────────────
+    _scene() {
+        const W = this.canvasEl.clientWidth || window.innerWidth;
+        const H = this.canvasEl.clientHeight || window.innerHeight;
+        console.log(`[CR] _scene() W=${W} H=${H}`);
+        this.canvasEl.width = W; this.canvasEl.height = H;
+        Object.assign(this.canvasEl.style, { position: 'absolute', top: '0', left: '0', width: '100%', height: '100%', display: 'block' });
+
+        this.scene = new THREE.Scene();
+        this.camera = new THREE.PerspectiveCamera(50, W / H, 0.01, 300);
+        this.camera.position.set(-0.6, 1.6, 4.6);
+        this.camera.lookAt(0.3, 0.75, 0);
+
+        this.renderer = new THREE.WebGLRenderer({ canvas: this.canvasEl, antialias: true, alpha: false });
+        this.renderer.setSize(W, H, false);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        this.renderer.toneMapping = THREE.ReinhardToneMapping;
+        this.renderer.toneMappingExposure = 2.5;
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        console.log('[CR] WebGLRenderer created ✓');
+
+        window.addEventListener('resize', () => {
+            const w = window.innerWidth, h = window.innerHeight;
+            if (!this.camera || !this.renderer) return;
+            this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+            this.renderer.setSize(w, h, false);
+            if (this.canvasEl) { this.canvasEl.width = w; this.canvasEl.height = h; }
+        });
+    }
+
+    // ── LIGHTS ────────────────────────────────────────────────────────────────
+    _lights() {
+        this.scene.add(new THREE.AmbientLight(0xffffff, 6.0));
+        const key = new THREE.DirectionalLight(0xfff0e0, 6.0);
+        key.position.set(0, 5, 9); key.castShadow = true;
+        key.shadow.mapSize.set(1024, 1024); this.scene.add(key);
+        // Back rim
+        const rim = new THREE.DirectionalLight(0xff8833, 3.0);
+        rim.position.set(0, 7, -4); this.scene.add(rim);
+        // Side fills
+        [[-5, 3, 6], [5, 3, 6]].forEach(([x, y, z]) => {
+            const l = new THREE.DirectionalLight(0x7799cc, 2.5);
+            l.position.set(x, y, z); this.scene.add(l);
+        });
+        this.playerLight = new THREE.PointLight(0xffaa55, 6.0, 7);
+        this.playerLight.position.set(-1.5, 2.5, 3); this.scene.add(this.playerLight);
+        const bc = BOSS_CFG[this.bossId] || BOSS_CFG[1];
+        this.bossLight = new THREE.PointLight(bc.lightColor, 7.0, 8);
+        this.bossLight.position.set(1.5, 2.5, 3); this.scene.add(this.bossLight);
+    }
+
+    // ── FLOOR + RINGS ─────────────────────────────────────────────────────────
+    _floor() {
+        // const floor = new THREE.Mesh(
+        //   new THREE.PlaneGeometry(30, 20),
+        //   new THREE.MeshStandardMaterial({ color: 0x1c1030, roughness: 0.95 })
+        // );
+        // floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+        // this.scene.add(floor);
+        const bc = BOSS_CFG[this.bossId] || BOSS_CFG[1];
+        this._ring(-1.5, 0xd4af62);
+        this._ring(1.5, bc.glowColor);
+    }
+    _ring(x, color) {
+        [[0.55, 0.06], [0.34, 0.03]].forEach(([r, w]) => {
+            const m = new THREE.Mesh(
+                new THREE.RingGeometry(r, r + w, 64),
+                new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+            );
+            m.rotation.x = -Math.PI / 2; m.position.set(x, 0.02, 0); this.scene.add(m);
+        });
+    }
+
+    // ── BACKGROUND ────────────────────────────────────────────────────────────
+    _bg() {
+        new THREE.TextureLoader().load(
+            'assets/backgrounds/arena_bg.png',
+            tex => { tex.colorSpace = THREE.SRGBColorSpace; this.scene.background = tex; },
+            undefined,
+            () => { this.scene.background = new THREE.Color(0x070312); }
+        );
+    }
+
+    // ── MESH HELPERS ──────────────────────────────────────────────────────────
+    _fix(model) {
+        model.traverse(c => {
+            if (!c.isMesh && !c.isSkinnedMesh) return;
+            c.castShadow = c.receiveShadow = true;
+            c.frustumCulled = false;
+            const ms = Array.isArray(c.material) ? c.material : [c.material];
+            ms.forEach(m => {
+                if (!m) return;
+                m.needsUpdate = true; m.depthTest = true; m.depthWrite = true;
+                if (m.transparent && m.opacity < 0.1) { m.transparent = false; m.opacity = 1; }
+            });
+        });
+    }
+
+    _place(model, targetH, x, rotY) {
+        model.scale.setScalar(1.0); model.position.set(0, 0, 0); model.rotation.set(0, 0, 0);
+        const { lo, h } = worldYExtents(model);
+        console.log(`[CR] _place(x=${x}) h=${h.toFixed(3)}`);
+        const scale = h > 0.001 ? Math.min(Math.max(targetH / h, 0.0001), 10000) : 1.0;
+        model.scale.setScalar(scale);
+        const baseY = Math.max(0, -(lo * scale));
+        model.position.set(x, baseY, 0);
+        model.rotation.y = rotY;
+        return baseY;
+    }
+
+    // ── LOAD PLAYER ───────────────────────────────────────────────────────────
+    _loadPlayer(gender) {
+        const f = PLAYER_FILES[gender];
+        const folder = `assets/characters/${gender}/`;
+        this.pAnims = {};
+
+        // Load idle first (sets up model + mixer)
+        this.loader.load(folder + f.idle, gltf => {
+            const m = gltf.scene; this._fix(m);
+            this.pBaseY = this._place(m, 1.65, -1.5, Math.PI / 2);
+            this.pGroup = m; this.scene.add(m);
+            console.log('[CR] Player model in scene ✓');
+
+            this.pMixer = new THREE.AnimationMixer(m);
+
+            // When a one-shot (cast / hit) finishes → return to idle
+            this.pMixer.addEventListener('finished', e => {
+                if (e.action === this.pAnims.cast || e.action === this.pAnims.hit) {
+                    this._pPlay('idle');
+                }
+            });
+
+            if (gltf.animations[0]) {
+                const a = this.pMixer.clipAction(gltf.animations[0]);
+                a.setLoop(THREE.LoopRepeat); a.play();
+                this.pAnims.idle = a;
+            }
+
+            // Load remaining player clips
+            const toLoad = Object.entries(f).filter(([k]) => k !== 'idle' && f[k] !== null);
+            let n = 0;
+            if (toLoad.length === 0) { this._onBatchDone(); return; }
+
+            toLoad.forEach(([key, filename]) => {
+                this.loader.load(folder + filename, ag => {
+                    if (ag.animations[0]) {
+                        const clip = ag.animations[0]; clip.name = key;
+                        const loops = key === 'hold' || key === 'victory';
+                        const act = this.pMixer.clipAction(clip);
+                        act.setLoop(loops ? THREE.LoopRepeat : THREE.LoopOnce);
+                        if (!loops) act.clampWhenFinished = true;
+                        this.pAnims[key] = act;
+                        console.log(`[CR] Player anim loaded: ${key}`);
+                    }
+                    if (++n >= toLoad.length) this._onBatchDone();
+                }, undefined, () => {
+                    console.warn(`[CR] Player anim FAILED: ${key}`);
+                    if (++n >= toLoad.length) this._onBatchDone();
+                });
+            });
+        }, undefined, err => {
+            console.error('[CR] Player idle FAILED:', err);
+            this._onBatchDone();
+        });
+    }
+
+    // ── LOAD BOSS ─────────────────────────────────────────────────────────────
+    _loadBoss(id) {
+        const cfg = BOSS_CFG[id] || BOSS_CFG[1];
+        const folder = 'assets/characters/bosses/';
+        this.bAnims = {};
+
+        // Load taunt as base model
+        this.loader.load(`${folder}${cfg.prefix}_taunt.glb`, gltf => {
+            const m = gltf.scene; this._fix(m);
+            this.bBaseY = this._place(m, cfg.bossH, cfg.posX, -Math.PI / 2, m.position.y -= 0.25);
+            this.bGroup = m; this.scene.add(m);
+            console.log('[CR] Boss model in scene ✓');
+
+            this.bMixer = new THREE.AnimationMixer(m);
+
+            // When one-shot boss animations finish
+            this.bMixer.addEventListener('finished', e => {
+                if (e.action === this.bAnims.attack) {
+                    // Attack done → freeze (clampWhenFinished already does this)
+                    // bossManager.state transition handled by bossManager itself
+                    console.log('[CR] Boss attack animation finished');
+                }
+                if (e.action === this.bAnims.hitstagger) {
+                    // Hitstagger done → freeze or go back to windup if still charging
+                    console.log('[CR] Boss hitstagger finished');
+                    if (bossManager.state === 'windup') {
+                        this._bPlay('windup'); // resume windup loop if they're still charging
+                    }
+                    // otherwise bossManager handles state; we freeze
+                }
+                if (e.action === this.bAnims.death) {
+                    // Death freeze is handled by clampWhenFinished
+                    console.log('[CR] Boss death animation finished — frozen');
+                }
+            });
+
+            // Taunt loops during spawning intro
+            if (gltf.animations[0]) {
+                const a = this.bMixer.clipAction(gltf.animations[0]);
+                a.setLoop(THREE.LoopRepeat); a.play();
+                this.bAnims.taunt = a;
+            }
+
+            // After spawning window, stop taunt and freeze
+            setTimeout(() => {
+                this.bossIntroOver = true;
+                console.log('[CR] Boss spawning intro over — freezing taunt');
+                if (this.bAnims.taunt && this.bAnims.taunt.isRunning()) {
+                    // Clamp on last frame then stop
+                    this.bAnims.taunt.clampWhenFinished = true;
+                    this.bAnims.taunt.setLoop(THREE.LoopOnce);
+                    // If currently mid-loop, let it finish one more cycle then freeze
+                }
+            }, 2200);
+
+            // Load extra boss clips
+            let n = 0;
+            BOSS_EXTRA_CLIPS.forEach(clipKey => {
+                // void_reaper has a typo in the filename
+                const fname = (cfg.prefix === 'void_reaper' && clipKey === 'attack')
+                    ? 'void_repear_attack.glb'
+                    : `${cfg.prefix}_${clipKey}.glb`;
+
+                this.loader.load(folder + fname, ag => {
+                    if (ag.animations[0]) {
+                        const clip = ag.animations[0]; clip.name = clipKey;
+                        const act = this.bMixer.clipAction(clip);
+                        // windup loops (interruptible window), everything else plays once
+                        act.setLoop(clipKey === 'windup' ? THREE.LoopRepeat : THREE.LoopOnce);
+                        if (clipKey !== 'windup') act.clampWhenFinished = true;
+                        this.bAnims[clipKey] = act;
+                        console.log(`[CR] Boss anim loaded: ${clipKey}`);
+                    }
+                    if (++n >= BOSS_EXTRA_CLIPS.length) this._onBatchDone();
+                }, undefined, () => {
+                    console.warn(`[CR] Boss anim FAILED: ${clipKey} (${fname})`);
+                    if (++n >= BOSS_EXTRA_CLIPS.length) this._onBatchDone();
+                });
+            });
+        }, undefined, err => {
+            console.error('[CR] Boss taunt FAILED:', err);
+            this._onBatchDone();
+        });
+    }
+
+    // ── ANIMATION PLAYBACK HELPERS ────────────────────────────────────────────
+    // Play a player animation, fading out everything else
+    _pPlay(key, fadeDur = 0.2) {
+        if (!this.pMixer) return;
+        const next = this.pAnims[key];
+        if (!next) {
+            // If hold is requested but no hold GLB (male), stay on idle
+            if (key === 'hold') { this._pPlay('idle', fadeDur); return; }
+            console.warn('[CR] Missing player anim:', key); return;
+        }
+        Object.values(this.pAnims).forEach(a => { if (a !== next && a.isRunning()) a.fadeOut(fadeDur); });
+        next.reset().fadeIn(fadeDur).play();
+    }
+
+    // Play a boss animation, fading out everything else
+    _bPlay(key, fadeDur = 0.18) {
+        if (!this.bMixer) return;
+        const next = this.bAnims[key];
+        if (!next) { console.warn('[CR] Missing boss anim:', key); return; }
+        Object.values(this.bAnims).forEach(a => { if (a !== next && a.isRunning()) a.fadeOut(fadeDur); });
+        next.reset().fadeIn(fadeDur).play();
+    }
+
+    // ── PUBLIC STATE SETTERS ───────────────────────────────────────────────────
+    // Called by game.js / bossManager to drive the state machine
+
+    /** Player is idle — loops Idle_*.glb */
+    setPlayerIdle() {
+        this.pState = 'idle';
+        this._pPlay('idle');
+    }
+
+    /** Player is charging — loops Hold_*.glb (female) or Idle (male until GLB added) */
+    setPlayerHolding() {
+        if (this.pState === 'hold') return;
+        this.pState = 'hold';
+        this._pPlay('hold');
+    }
+
+    /** Player released & hold met — play cast once, damage fires at impact frame */
+    startPlayerAttack(spellName, damage) {
+        if (this.pState === 'casting') return;
+        this.pState = 'casting';
+        this.pendingPlayerAttack = { spellName, damage, resolved: false };
+        this._pPlay('cast', 0.15);
+    }
+
+    /** Boss hit the player */
+    setPlayerHit() {
+        if (this.pState === 'death') return;
+        this.pState = 'hit';
+        this._pPlay('hit', 0.1);
+    }
+
+    setPlayerDeath() {
+        this.pState = 'death';
+        this._pPlay('death', 0.2);
+    }
+
+    setPlayerVictory() {
+        this.pState = 'victory';
+        this._pPlay('victory', 0.3);
+    }
+
+    /** Boss starts charging — windup.glb loops (interruptible by player) */
+    startBossWindup() {
+        if (this.bState === 'windup') return;
+        this.bState = 'windup';
+        this._bPlay('windup', 0.15);
+    }
+
+    /** Player failed to interrupt — boss releases attack, damage fires at impact frame */
+    startBossAttack(attackType, damage) {
+        this.bState = 'striking';
+        this.pendingBossAttack = { attackType, damage, resolved: false };
+        this._bPlay('attack', 0.12);
+    }
+
+    /** Player spell hits boss — hitstagger always plays */
+    triggerBossHitstagger() {
+        this.bState = 'hit';
+        this._bPlay('hitstagger', 0.1);
+    }
+
+    triggerBossDeath() {
+        this.bState = 'death';
+        this._bPlay('death', 0.2);
+    }
+
+    // Legacy shim for game.js compatibility
+    setPlayerState(s) {
+        const map = { idle: 'idle', hold: 'hold', casting: 'casting', hit: 'hit', death: 'death', victory: 'victory' };
+        switch (map[s] || s) {
+            case 'idle': this.setPlayerIdle(); break;
+            case 'hold': this.setPlayerHolding(); break;
+            case 'casting': /* handled by startPlayerAttack */ break;
+            case 'hit': this.setPlayerHit(); break;
+            case 'death': this.setPlayerDeath(); break;
+            case 'victory': this.setPlayerVictory(); break;
+        }
+    }
+
+    setBossState(s) {
+        switch (s) {
+            case 'windup': this.startBossWindup(); break;
+            case 'striking': /* handled by startBossAttack */ break;
+            case 'hit':
+            case 'stunned': this.triggerBossHitstagger(); break;
+            case 'death': this.triggerBossDeath(); break;
+            case 'idle':
+            case 'spawning': /* freeze — handled by bossIntroOver flag */ break;
+        }
+    }
+
+    // FX helpers
+    triggerShake(i, d) { this.shakeAmt = i; this.shakeDur = d; }
+    triggerHitStop(d) { this.hitStop = d; }
+    setBossWindupProgress(p) { if (this.bossLight) this.bossLight.intensity = 7 + p * 10; }
+
+    // ── SELECTION SCREEN PREVIEW LIFECYCLE ────────────────────────────────────
+    initPreviews(knightCanvasId, sorceressCanvasId) {
+        this.destroyPreviews();
+        const kc = document.getElementById(knightCanvasId);
+        const sc = document.getElementById(sorceressCanvasId);
+        if (kc) this.previews.push(new PreviewObject(kc, 'male', 1.55, 0));
+        if (sc) this.previews.push(new PreviewObject(sc, 'female', 1.55, 0));
+        this.previewResizeHandler = () => this.previews.forEach(p => p.resize());
+        window.addEventListener('resize', this.previewResizeHandler);
+        this._startPreviewLoop();
+    }
+
+    destroyPreviews() {
+        this.previews.forEach(p => p.destroy()); this.previews = [];
+        if (this.previewRaf) { cancelAnimationFrame(this.previewRaf); this.previewRaf = null; }
+        if (this.previewResizeHandler) {
+            window.removeEventListener('resize', this.previewResizeHandler);
+            this.previewResizeHandler = null;
+        }
+    }
+
+    _startPreviewLoop() {
+        const tick = () => {
+            if (!this.previews.length) return;
+            this.previewRaf = requestAnimationFrame(tick);
+            this.previews.forEach(p => p.update());
+        };
+        tick();
+    }
+
+    // ── DIAGNOSTICS ────────────────────────────────────────────────────────────
+    setDiagnosticsEnabled(val) { this.diagnosticsEnabled = val; }
+
+    _logDiagnostics() {
+        const t = this.clock.getElapsedTime();
+        if (t - this.lastDiagTime < 2.0) return;
+        this.lastDiagTime = t;
+        console.log(`=== CR DIAG t=${t.toFixed(1)}s | pState=${this.pState} bState=${this.bState} introOver=${this.bossIntroOver} ===`);
+        if (this.pMixer) {
+            const a = this.pMixer._actions.filter(a => a.isRunning()).map(a => a.getClip().name);
+            console.log(`  Player active: [${a.join(', ')}]`);
+        }
+        if (this.bMixer) {
+            const a = this.bMixer._actions.filter(a => a.isRunning()).map(a => a.getClip().name);
+            console.log(`  Boss active:   [${a.join(', ')}]`);
+        }
+    }
+
+    // ── RENDER LOOP ────────────────────────────────────────────────────────────
+    _loop() {
+        const tick = () => {
+            this.raf = requestAnimationFrame(tick);
+            // Guard: destroyed
+            if (!this.renderer || !this.scene || !this.camera) return;
+
+            const dt = this.clock.getDelta();
+            const t = this.clock.getElapsedTime();
+
+            // Hit stop — freeze the scene but still render
+            if (this.hitStop > 0) {
+                this.hitStop -= dt;
+                this.renderer.render(this.scene, this.camera);
+                return;
+            }
+
+            // Update mixers
+            this.pMixer?.update(dt);
+            this.bMixer?.update(dt);
+
+            // ── Check player impact frame (fires damage mid-cast animation) ──
+            if (this.pendingPlayerAttack && !this.pendingPlayerAttack.resolved) {
+                const castAction = this.pAnims.cast;
+                if (castAction && castAction.time >= PLAYER_IMPACT_TIME) {
+                    combatManager.applyPlayerSpellDamage(
+                        this.pendingPlayerAttack.spellName,
+                        this.pendingPlayerAttack.damage
+                    );
+                    this.pendingPlayerAttack.resolved = true;
+                }
+            }
+
+            // ── Check boss impact frame (fires damage mid-attack animation) ──
+            if (this.pendingBossAttack && !this.pendingBossAttack.resolved) {
+                const attackAction = this.bAnims.attack;
+                if (attackAction && attackAction.isRunning()) {
+                    const cfg = BOSS_CFG[this.bossId] || BOSS_CFG[1];
+                    const impactTime = BOSS_IMPACT_TIMES[cfg.prefix] || 0.45;
+                    if (attackAction.time >= impactTime) {
+                        this.pendingBossAttack.resolved = true;
+                        combatManager.applyBossAttackDamage(
+                            this.pendingBossAttack.attackType,
+                            this.pendingBossAttack.damage
+                        );
+                    }
+                }
+            }
+
+            // ── Player idle breathe ──
+            if (this.pGroup && this.pState === 'idle')
+                this.pGroup.position.y = this.pBaseY + Math.sin(t * 1.4) * 0.004;
+
+            // ── Boss breathe (only while taunt is playing during intro) ──
+            if (this.bGroup && !this.bossIntroOver)
+                this.bGroup.position.y = this.bBaseY + Math.sin(t * 1.2 + 1.1) * 0.006;
+
+            // ── Camera shake + smooth return ──
+            if (this.shakeDur > 0) {
+                this.shakeDur -= dt;
+                this.camera.position.x = -0.6 + (Math.random() - 0.5) * this.shakeAmt * 0.004;
+                this.camera.position.y = 1.6 + (Math.random() - 0.5) * this.shakeAmt * 0.004;
+            } else {
+                this.camera.position.x += (-0.6 - this.camera.position.x) * 0.15;
+                this.camera.position.y += (1.6 - this.camera.position.y) * 0.15;
+            }
+
+            // ── Player light flicker ──
+            if (this.playerLight) this.playerLight.intensity = 6 + Math.sin(t * 3.5) * 0.7;
+
+            // ── Boss windup light pulse ──
+            if (this.bossLight && this.bState === 'windup')
+                this.bossLight.intensity = 7 + Math.sin(t * 8) * 3;
+
+            if (this.diagnosticsEnabled) this._logDiagnostics();
+
+            this.renderer.render(this.scene, this.camera);
+        };
+        tick();
+    }
+
+    // ── DESTROY ───────────────────────────────────────────────────────────────
+    destroy() {
+        console.log('[CR] destroy() — cleaning up');
+        if (this.raf) { cancelAnimationFrame(this.raf); this.raf = null; }
+        if (this.renderer) { this.renderer.dispose(); this.renderer = null; }
+        this.destroyPreviews();
+        this.scene = null; this.camera = null;
+        this.pGroup = null; this.pMixer = null; this.pAnims = {}; this.pState = 'idle'; this.pBaseY = 0;
+        this.bGroup = null; this.bMixer = null; this.bAnims = {}; this.bState = 'idle'; this.bBaseY = 0;
+        this.bossLight = null; this.playerLight = null;
+        this.shakeAmt = 0; this.shakeDur = 0; this.hitStop = 0;
+        this.done = 0; this.total = 0; this.cb = null;
+        this.pendingPlayerAttack = null; this.pendingBossAttack = null;
+        this.bossIntroOver = false; this.canvasEl = null;
+        console.log('[CR] destroy() complete');
+    }
+}
+
+export const characterRenderer = new CharacterRenderer();
+export default characterRenderer;

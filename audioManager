@@ -1,0 +1,420 @@
+// ECLIPSE RISING - Procedural Web Audio API Synthesizer Engine
+
+class AudioManager {
+    constructor() {
+        this.ctx = null;
+        this.masterGain = null;
+        this.musicGain = null;
+        this.sfxGain = null;
+
+        // Volume Settings (0 to 1)
+        this.masterVol = 0.7;
+        this.musicVol = 0.6;
+        this.sfxVol = 0.8;
+
+        // Music Sequencer Loop State
+        this.sequencerInterval = null;
+        this.currentTrack = null; // 'menu', 'battle', 'victory', 'defeat', null
+        this.tempo = 110; // BPM
+        this.step = 0;
+        this.chordIndex = 0;
+
+        // Scales and progressions
+        this.menuProgression = [
+            [36, 48, 55, 60], // C minor (C2, C3, G3, C4)
+            [34, 46, 53, 58], // Bb major (Bb1, Bb2, F3, Bb3)
+            [32, 44, 51, 56], // Ab major (Ab1, Ab2, Eb3, Ab3)
+            [29, 41, 48, 53]  // F minor (F1, F2, C3, F3)
+        ];
+
+        this.battleProgression = [
+            [36, 48, 51, 58], // C minor 7 (C2, C3, Eb3, Bb3)
+            [39, 51, 54, 62], // Eb minor 7 (Eb2, Eb3, Gb3, Db4)
+            [34, 46, 49, 56], // Bb minor 7 (Bb1, Bb2, Db3, Ab3)
+            [32, 44, 48, 55]  // Ab major 7 (Ab1, Ab2, C3, G3)
+        ];
+    }
+
+    init() {
+        if (this.ctx) return;
+
+        // Create Audio Context
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AudioContextClass();
+
+        // Master volume gain node
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.setValueAtTime(this.masterVol, this.ctx.currentTime);
+        this.masterGain.connect(this.ctx.destination);
+
+        // Music gain node
+        this.musicGain = this.ctx.createGain();
+        this.musicGain.gain.setValueAtTime(this.musicVol, this.ctx.currentTime);
+        this.musicGain.connect(this.masterGain);
+
+        // SFX gain node
+        this.sfxGain = this.ctx.createGain();
+        this.sfxGain.gain.setValueAtTime(this.sfxVol, this.ctx.currentTime);
+        this.sfxGain.connect(this.masterGain);
+    }
+
+    resume() {
+        if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+        }
+    }
+
+    setMasterVolume(val) {
+        this.masterVol = val / 100;
+        if (this.masterGain && this.ctx) {
+            this.masterGain.gain.setTargetAtTime(this.masterVol, this.ctx.currentTime, 0.05);
+        }
+    }
+
+    setMusicVolume(val) {
+        this.musicVol = val / 100;
+        if (this.musicGain && this.ctx) {
+            this.musicGain.gain.setTargetAtTime(this.musicVol, this.ctx.currentTime, 0.05);
+        }
+    }
+
+    setSFXVolume(val) {
+        this.sfxVol = val / 100;
+        if (this.sfxGain && this.ctx) {
+            this.sfxGain.gain.setTargetAtTime(this.sfxVol, this.ctx.currentTime, 0.05);
+        }
+    }
+
+    // --- MUSIC TRACK CONTROLLERS ---
+
+    playMusic(trackName) {
+        this.init();
+        this.resume();
+
+        if (this.currentTrack === trackName) return;
+        this.stopMusic();
+
+        this.currentTrack = trackName;
+        this.step = 0;
+        this.chordIndex = 0;
+
+        let intervalTime = 60000 / (this.tempo * 2); // 8th note interval in ms
+        if (trackName === 'menu') {
+            this.tempo = 80;
+            intervalTime = 60000 / (this.tempo * 2);
+            this.sequencerInterval = setInterval(() => this.tickMenu(), intervalTime);
+        } else if (trackName === 'battle') {
+            this.tempo = 124;
+            intervalTime = 60000 / (this.tempo * 2);
+            this.sequencerInterval = setInterval(() => this.tickBattle(), intervalTime);
+        } else if (trackName === 'victory') {
+            this.playVictoryArpeggio();
+        } else if (trackName === 'defeat') {
+            this.playDefeatScore();
+        }
+    }
+
+    stopMusic() {
+        if (this.sequencerInterval) {
+            clearInterval(this.sequencerInterval);
+            this.sequencerInterval = null;
+        }
+        this.currentTrack = null;
+    }
+
+    // Convert MIDI note to Frequency
+    m2f(midi) {
+        return 440 * Math.pow(2, (midi - 69) / 12);
+    }
+
+    // Synthesizes a simple sound node
+    playSynthNode(freq, type, duration, gainVal, attack = 0.05, release = 0.1, dest = null) {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gainNode = this.ctx.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+
+        gainNode.gain.setValueAtTime(0, this.ctx.currentTime);
+        gainNode.gain.linearRampToValueAtTime(gainVal, this.ctx.currentTime + attack);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + duration);
+
+        osc.connect(gainNode);
+        gainNode.connect(dest || this.sfxGain);
+
+        osc.start();
+        osc.stop(this.ctx.currentTime + duration);
+    }
+
+    // --- MENU SOUND SEQUENCER ---
+    tickMenu() {
+        if (!this.ctx) return;
+        const time = this.ctx.currentTime;
+
+        // Slow atmospheric pads and bass notes
+        // Change chord every 16 steps (8 beats)
+        if (this.step % 16 === 0) {
+            this.chordIndex = (this.chordIndex + 1) % this.menuProgression.length;
+            const chord = this.menuProgression[this.chordIndex];
+
+            // Bass Note (Low Sawtooth Synth)
+            this.playSynthNode(this.m2f(chord[0] - 12), 'sawtooth', 3.5, 0.2, 0.4, 0.8, this.musicGain);
+
+            // Pads (Sine wave chords)
+            chord.forEach((note) => {
+                this.playSynthNode(this.m2f(note), 'sine', 3.0, 0.12, 0.5, 0.6, this.musicGain);
+            });
+        }
+
+        // Ominous bell note every 8 steps
+        if (this.step % 8 === 4) {
+            const chord = this.menuProgression[this.chordIndex];
+            const bellNote = chord[3] + 12; // An octave higher
+            this.playSynthNode(this.m2f(bellNote), 'triangle', 2.0, 0.05, 0.02, 0.5, this.musicGain);
+        }
+
+        this.step++;
+    }
+
+    // --- BATTLE SEQUENCER ---
+    tickBattle() {
+        if (!this.ctx) return;
+
+        // driving techno/metal hybrid synth
+        const stepInMeasure = this.step % 16;
+        if (this.step % 16 === 0) {
+            this.chordIndex = (this.chordIndex + 1) % this.battleProgression.length;
+        }
+
+        const chord = this.battleProgression[this.chordIndex];
+
+        // Kick drum synthesis on beats 1, 5, 9, 13
+        if (stepInMeasure % 4 === 0) {
+            const osc = this.ctx.createOscillator();
+            const gainNode = this.ctx.createGain();
+            osc.frequency.setValueAtTime(150, this.ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.18);
+
+            gainNode.gain.setValueAtTime(0.4, this.ctx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 0.2);
+
+            osc.connect(gainNode);
+            gainNode.connect(this.musicGain);
+            osc.start();
+            osc.stop(this.ctx.currentTime + 0.2);
+        }
+
+        // Snare/Hat noise crunch on beats 3, 7, 11, 15 (step 2, 6, 10, 14)
+        if (stepInMeasure % 4 === 2) {
+            // Noise burst for snare
+            const bufferSize = this.ctx.sampleRate * 0.12;
+            const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = buffer;
+
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.value = 1000;
+
+            const gainNode = this.ctx.createGain();
+            gainNode.gain.setValueAtTime(0.12, this.ctx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 0.12);
+
+            noise.connect(filter);
+            filter.connect(gainNode);
+            gainNode.connect(this.musicGain);
+            noise.start();
+        }
+
+        // Driving Bass line: plays eighth notes
+        const bassNoteIndex = stepInMeasure % 8;
+        const bassNotes = [0, 0, 12, 0, 7, 0, 12, 7];
+        const targetMidi = chord[0] + bassNotes[bassNoteIndex];
+        this.playSynthNode(this.m2f(targetMidi), 'sawtooth', 0.22, 0.18, 0.02, 0.05, this.musicGain);
+
+        // Random high arpeggio on square wave for tension
+        if (stepInMeasure % 2 === 0 && Math.random() > 0.4) {
+            const arpNote = chord[Math.floor(Math.random() * chord.length)] + 24;
+            this.playSynthNode(this.m2f(arpNote), 'square', 0.15, 0.04, 0.01, 0.03, this.musicGain);
+        }
+
+        this.step++;
+    }
+
+    // --- PROCEDURAL EVENT SOUNDS (SFX) ---
+
+    playVictoryArpeggio() {
+        this.init();
+        const notes = [60, 64, 67, 72, 76, 79, 84]; // C major arpeggio
+        let delay = 0;
+        notes.forEach((note, index) => {
+            setTimeout(() => {
+                if (this.currentTrack === 'victory') {
+                    // Play triumphant square chime
+                    this.playSynthNode(this.m2f(note), 'triangle', 1.0, 0.15, 0.05, 0.3, this.musicGain);
+                    // High sparkles
+                    this.playSynthNode(this.m2f(note + 12), 'sine', 0.8, 0.05, 0.01, 0.2, this.musicGain);
+                }
+            }, delay);
+            delay += 140;
+        });
+
+        // Add epic chord at the end
+        setTimeout(() => {
+            if (this.currentTrack === 'victory') {
+                const chord = [48, 60, 64, 67, 72];
+                chord.forEach(n => {
+                    this.playSynthNode(this.m2f(n), 'sawtooth', 3.0, 0.18, 0.1, 0.5, this.musicGain);
+                    this.playSynthNode(this.m2f(n + 12), 'sine', 2.5, 0.08, 0.2, 0.4, this.musicGain);
+                });
+            }
+        }, delay);
+    }
+
+    playDefeatScore() {
+        this.init();
+        // Low, dark, fading chords
+        const chord = [33, 40, 45, 48]; // A minor / low bass
+        chord.forEach((n, idx) => {
+            // low rumble
+            this.playSynthNode(this.m2f(n), 'sawtooth', 4.0, 0.25, 0.4, 1.0, this.musicGain);
+            this.playSynthNode(this.m2f(n - 12), 'sine', 4.5, 0.25, 0.5, 1.5, this.musicGain);
+        });
+
+        // Sad falling tone
+        setTimeout(() => {
+            if (this.currentTrack === 'defeat') {
+                const osc = this.ctx.createOscillator();
+                const gainNode = this.ctx.createGain();
+                osc.frequency.setValueAtTime(220, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(50, this.ctx.currentTime + 2.5);
+                gainNode.gain.setValueAtTime(0.15, this.ctx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 2.5);
+                osc.connect(gainNode);
+                gainNode.connect(this.musicGain);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 2.5);
+            }
+        }, 500);
+    }
+
+    playUIRuneHover() {
+        this.init();
+        this.resume();
+        // short airy runic sweep
+        this.playSynthNode(440, 'sine', 0.15, 0.08, 0.01, 0.05);
+        this.playSynthNode(660, 'sine', 0.12, 0.05, 0.01, 0.05);
+    }
+
+    playUIRuneClick() {
+        this.init();
+        this.resume();
+        // heavy runic metallic impact chime
+        this.playSynthNode(220, 'triangle', 0.5, 0.2, 0.01, 0.15);
+        this.playSynthNode(880, 'sine', 0.6, 0.12, 0.01, 0.2);
+        // low body
+        this.playSynthNode(110, 'sine', 0.4, 0.25, 0.01, 0.1);
+    }
+
+    playSpellCast(spellName) {
+        this.init();
+        // Whoosh + magical frequency sweep
+        const osc = this.ctx.createOscillator();
+        const gainNode = this.ctx.createGain();
+
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(100, this.ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1200, this.ctx.currentTime + 0.4);
+
+        gainNode.gain.setValueAtTime(0.15, this.ctx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 0.45);
+
+        osc.connect(gainNode);
+        gainNode.connect(this.sfxGain);
+
+        osc.start();
+        osc.stop(this.ctx.currentTime + 0.5);
+
+        // Add sparkle bell
+        this.playSynthNode(1500, 'sine', 0.8, 0.1, 0.01, 0.1);
+    }
+
+    playHitImpact() {
+        this.init();
+        // Explosive crash sound using white noise + low frequency thud
+        const bufferSize = this.ctx.sampleRate * 0.25;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+            data[i] = Math.random() * 2 - 1;
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 800;
+
+        const gainNode = this.ctx.createGain();
+        gainNode.gain.setValueAtTime(0.35, this.ctx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 0.25);
+
+        noise.connect(filter);
+        filter.connect(gainNode);
+        gainNode.connect(this.sfxGain);
+        noise.start();
+
+        // Low punchy bass thud
+        const subOsc = this.ctx.createOscillator();
+        const subGain = this.ctx.createGain();
+        subOsc.frequency.setValueAtTime(120, this.ctx.currentTime);
+        subOsc.frequency.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.2);
+
+        subGain.gain.setValueAtTime(0.4, this.ctx.currentTime);
+        subGain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 0.2);
+
+        subOsc.connect(subGain);
+        subGain.connect(this.sfxGain);
+        subOsc.start();
+        subOsc.stop(this.ctx.currentTime + 0.2);
+    }
+
+    playHealAura() {
+        this.init();
+        // Swelling major scale progression of bell nodes
+        const notes = [440, 554, 659, 880];
+        notes.forEach((freq, idx) => {
+            setTimeout(() => {
+                this.playSynthNode(freq, 'sine', 1.0, 0.12, 0.1, 0.2);
+            }, idx * 100);
+        });
+    }
+
+    playBossAttackHeavy() {
+        this.init();
+        // Low sweeping sweep
+        const osc = this.ctx.createOscillator();
+        const gainNode = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(300, this.ctx.currentTime);
+        osc.frequency.linearRampToValueAtTime(60, this.ctx.currentTime + 0.6);
+
+        gainNode.gain.setValueAtTime(0.3, this.ctx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 0.6);
+
+        osc.connect(gainNode);
+        gainNode.connect(this.sfxGain);
+        osc.start();
+        osc.stop(this.ctx.currentTime + 0.6);
+    }
+}
+
+export const audio = new AudioManager();
+export default audio;

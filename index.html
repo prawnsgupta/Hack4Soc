@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Eclipse Rising | Dark Fantasy Action RPG</title>
+    <meta name="description"
+        content="Eclipse Rising — A dark fantasy boss-fighting RPG where physical movement becomes magical combat.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700;900&family=Cinzel+Decorative:wght@700&family=Inter:wght@300;400;600;700&display=swap"
+        rel="stylesheet">
+
+    <!-- Three.js Import Map -->
+    <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+    }
+  }
+  </script>
+
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <!-- Global Background Canvas (eclipse ambient) -->
+    <canvas id="bg-canvas"></canvas>
+
+    <!-- ═══════════════════════════════════════════════════
+       LOADING SCREEN
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-loading" class="screen active">
+        <div class="loading-bg-overlay"></div>
+        <div class="loading-content">
+            <div class="eclipse-orb">
+                <div class="eclipse-corona"></div>
+                <div class="eclipse-disc"></div>
+            </div>
+            <h1 class="game-title" data-text="ECLIPSE RISING">ECLIPSE RISING</h1>
+            <p class="tagline">Rise Through the Darkness</p>
+            <div class="loading-bar-wrapper">
+                <div id="loading-progress" class="loading-progress-bar"></div>
+            </div>
+            <div id="loading-status" class="loading-status-text">Summoning eclipse lords...</div>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       MAIN MENU
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-menu" class="screen">
+        <div class="menu-bg-overlay"></div>
+        <div class="menu-container">
+            <div class="menu-logo-block">
+                <div class="menu-eclipse-icon"></div>
+                <h1 class="logo-title" data-text="ECLIPSE RISING">ECLIPSE RISING</h1>
+                <p class="logo-subtitle">Dark Fantasy · Exercise Combat · Rise or Fall</p>
+            </div>
+            <nav class="menu-buttons">
+                <button id="btn-play" class="btn btn-primary">
+                    <span class="btn-icon">⚔</span> Play Game
+                </button>
+                <button id="btn-instructions" class="btn btn-secondary">
+                    <span class="btn-icon">📜</span> Instructions
+                </button>
+                <button id="btn-settings" class="btn btn-secondary">
+                    <span class="btn-icon">⚙</span> Settings
+                </button>
+                <button id="btn-credits" class="btn btn-secondary">
+                    <span class="btn-icon">✦</span> Credits
+                </button>
+            </nav>
+            <div class="menu-footer">Eclipse Rising · Hackathon Edition 2026</div>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       INSTRUCTIONS
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-instructions" class="screen">
+        <div class="modal-container">
+            <div class="modal-header">
+                <div class="modal-icon">📜</div>
+                <h2 class="section-title">How to Play</h2>
+            </div>
+            <div class="instructions-content scrollable">
+                <p class="story-text">
+                    The world has fallen into eternal darkness. An ancient eclipse has shattered reality.
+                    Four powerful Eclipse Lords now rule the realm. You are the final Ascendant.
+                </p>
+                <div class="instruction-block">
+                    <h3>⚔ Combat</h3>
+                    <p>The boss demands a specific spell. Perform the matching exercise to deal damage. Match fast —
+                        bosses don't
+                        wait.</p>
+                </div>
+                <div class="instruction-block">
+                    <h3>⌨ Keyboard Controls (AI Placeholder)</h3>
+                    <div class="keymap-grid">
+                        <div class="keymap-row"><kbd>1</kbd><span><strong>Iron Roots</strong> — Squat Hold</span></div>
+                        <div class="keymap-row"><kbd>2</kbd><span><strong>Earth Stance</strong> — Sumo Squat</span>
+                        </div>
+                        <div class="keymap-row"><kbd>3</kbd><span><strong>Left Fang</strong> — Left Lunge</span></div>
+                        <div class="keymap-row"><kbd>4</kbd><span><strong>Right Fang</strong> — Right Lunge</span></div>
+                        <div class="keymap-row"><kbd>5</kbd><span><strong>Storm Wings</strong> — Arms Out</span></div>
+                        <div class="keymap-row"><kbd>6</kbd><span><strong>Heaven's Gate</strong> — Arms Overhead</span>
+                        </div>
+                        <div class="keymap-row"><kbd>7</kbd><span><strong> </strong> — Arms Forward</span></div>
+                        <div class="keymap-row"><kbd>8</kbd><span><strong>Wind Bend</strong> — Side Bend</span></div>
+                        <div class="keymap-row"><kbd>9</kbd><span><strong>Shadow Strike</strong> — Punches</span></div>
+                        <div class="keymap-row"><kbd>0</kbd><span><strong>Demon Knee</strong> — Knee Raises</span></div>
+                    </div>
+                </div>
+                <div class="instruction-block">
+                    <h3>✦ Tips</h3>
+                    <ul>
+                        <li>5 consecutive correct spells = <strong>Healing Aura</strong> (+10 HP)</li>
+                        <li>Interrupt the boss windup with a spell to stun them</li>
+                        <li>Each boss unlocks the next level on victory</li>
+                    </ul>
+                </div>
+            </div>
+            <button id="btn-instructions-back" class="btn btn-secondary">← Back to Menu</button>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       SETTINGS
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-settings" class="screen">
+        <div class="modal-container">
+            <div class="modal-header">
+                <div class="modal-icon">⚙</div>
+                <h2 class="section-title">Settings</h2>
+            </div>
+            <div class="settings-content">
+                <div class="setting-row">
+                    <label for="slider-master">Master Volume</label>
+                    <div class="slider-row">
+                        <input type="range" id="slider-master" min="0" max="100" value="70">
+                        <span id="val-master">70%</span>
+                    </div>
+                </div>
+                <div class="setting-row">
+                    <label for="slider-music">Music Volume</label>
+                    <div class="slider-row">
+                        <input type="range" id="slider-music" min="0" max="100" value="60">
+                        <span id="val-music">60%</span>
+                    </div>
+                </div>
+                <div class="setting-row">
+                    <label for="slider-sfx">SFX Volume</label>
+                    <div class="slider-row">
+                        <input type="range" id="slider-sfx" min="0" max="100" value="80">
+                        <span id="val-sfx">80%</span>
+                    </div>
+                </div>
+                <div class="setting-row">
+                    <label for="select-difficulty">Difficulty</label>
+                    <select id="select-difficulty">
+                        <option value="easy">Acolyte (Easy)</option>
+                        <option value="medium" selected>Ascendant (Medium)</option>
+                        <option value="hard">Eclipse Lord (Hard)</option>
+                    </select>
+                </div>
+                <div class="setting-row">
+                    <label>AI Pose Detection (Future)</label>
+                    <div class="toggle-row">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="chk-websocket">
+                            <span class="toggle-slider"></span>
+                        </label>
+                        <span class="toggle-label">WebSocket Receiver</span>
+                    </div>
+                </div>
+                <div class="setting-row ws-ip-row hidden">
+                    <label for="txt-websocket-url">WS URL</label>
+                    <input type="text" id="txt-websocket-url" value="ws://localhost:8080" class="text-input">
+                </div>
+                <div class="setting-row">
+                    <label>Diagnostic Mode</label>
+                    <div class="toggle-row">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="chk-diagnostics">
+                            <span class="toggle-slider"></span>
+                        </label>
+                        <span class="toggle-label">Enable Debug Logs</span>
+                    </div>
+                </div>
+                <div class="setting-row">
+                    <button id="btn-reset-save" class="btn btn-danger">⚠ Reset All Progress</button>
+                </div>
+            </div>
+            <button id="btn-settings-back" class="btn btn-primary">Save & Back</button>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       CREDITS
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-credits" class="screen">
+        <div class="modal-container text-center">
+            <div class="modal-header">
+                <div class="modal-icon">✦</div>
+                <h2 class="section-title">Credits</h2>
+            </div>
+            <div class="credits-content scrollable">
+                <div class="credit-block">
+                    <p class="credit-role">Game Design & Engineering</p>
+                    <p class="credit-name">Antigravity AI</p>
+                </div>
+                <div class="credit-block">
+                    <p class="credit-role">3D Characters & Animations</p>
+                    <p class="credit-name">Custom GLB Animation Suite</p>
+                </div>
+                <div class="credit-block">
+                    <p class="credit-role">Procedural Audio Engine</p>
+                    <p class="credit-name">Web Audio API Synthesizer</p>
+                </div>
+                <div class="credit-block">
+                    <p class="credit-role">Rendering Engine</p>
+                    <p class="credit-name">Three.js + UnrealBloom Post-Processing</p>
+                </div>
+                <div class="credit-block">
+                    <p class="credit-role">Background Art</p>
+                    <p class="credit-name">Gothic Arena — Solar Eclipse</p>
+                </div>
+                <p class="credit-footer">© 2026 Eclipse Rising · Hackathon Edition</p>
+            </div>
+            <button id="btn-credits-back" class="btn btn-secondary">← Back</button>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       CHARACTER SELECTION
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-char-select" class="screen">
+        <div class="char-select-container">
+            <h2 class="screen-heading">Choose Your Ascendant</h2>
+            <div class="characters-wrapper">
+
+                <!-- Eclipse Knight -->
+                <div class="char-card" id="char-knight" data-char="knight">
+                    <div class="char-card-glow knight-glow"></div>
+                    <div class="char-frame">
+                        <canvas id="canvas-knight-preview" width="200" height="300"></canvas>
+                        <div class="char-frame-border"></div>
+                    </div>
+                    <div class="char-info">
+                        <h3>Eclipse Knight</h3>
+                        <span class="char-tag">Warrior · Male</span>
+                        <p class="char-desc">A hardened warrior wielding the runic greatsword. High defensive resilience
+                            and
+                            devastating physical swings.</p>
+                        <div class="char-stats">
+                            <div class="stat-bar-row">
+                                <label>Strength</label>
+                                <div class="stat-bar-track">
+                                    <div class="stat-bar-fill" style="width:85%"></div>
+                                </div>
+                            </div>
+                            <div class="stat-bar-row">
+                                <label>Magic</label>
+                                <div class="stat-bar-track">
+                                    <div class="stat-bar-fill" style="width:50%"></div>
+                                </div>
+                            </div>
+                            <div class="stat-bar-row">
+                                <label>Agility</label>
+                                <div class="stat-bar-track">
+                                    <div class="stat-bar-fill" style="width:65%"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Eclipse Sorceress -->
+                <div class="char-card" id="char-sorceress" data-char="sorceress">
+                    <div class="char-card-glow sorceress-glow"></div>
+                    <div class="char-frame">
+                        <canvas id="canvas-sorceress-preview" width="200" height="300"></canvas>
+                        <div class="char-frame-border"></div>
+                    </div>
+                    <div class="char-info">
+                        <h3>Eclipse Sorceress</h3>
+                        <span class="char-tag">Mage · Female</span>
+                        <p class="char-desc">A master of eclipse energy, channeling dark cosmic forces. Deploys
+                            devastating
+                            elemental bursts.</p>
+                        <div class="char-stats">
+                            <div class="stat-bar-row">
+                                <label>Strength</label>
+                                <div class="stat-bar-track">
+                                    <div class="stat-bar-fill" style="width:45%"></div>
+                                </div>
+                            </div>
+                            <div class="stat-bar-row">
+                                <label>Magic</label>
+                                <div class="stat-bar-track">
+                                    <div class="stat-bar-fill purple-fill" style="width:92%"></div>
+                                </div>
+                            </div>
+                            <div class="stat-bar-row">
+                                <label>Agility</label>
+                                <div class="stat-bar-track">
+                                    <div class="stat-bar-fill" style="width:75%"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+            <div class="char-select-actions">
+                <button id="btn-char-back" class="btn btn-secondary">← Back</button>
+                <button id="btn-char-confirm" class="btn btn-primary disabled" disabled>Embark ⚔</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       BOSS SELECTION
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-boss-select" class="screen">
+        <div class="boss-select-container">
+            <h2 class="screen-heading">The Eclipse Lords</h2>
+            <div class="bosses-grid">
+
+                <div class="boss-card" id="boss-card-1" data-boss="1">
+                    <div class="boss-card-level">LEVEL 1</div>
+                    <div class="boss-card-icon warden-icon">☠</div>
+                    <h3>The Bone Warden</h3>
+                    <p class="boss-card-desc">Undead knight of the Hollow Tomb. Slow but devastating blows.</p>
+                    <div class="boss-card-meta">
+                        <span class="difficulty-badge easy">Easy</span>
+                        <span class="spells-count">15 Casts</span>
+                    </div>
+                    <div class="boss-lock-overlay"><span>🔒 LOCKED</span></div>
+                </div>
+
+                <div class="boss-card" id="boss-card-2" data-boss="2">
+                    <div class="boss-card-level">LEVEL 2</div>
+                    <div class="boss-card-icon brute-icon">☣</div>
+                    <h3>The Plague Warlord</h3>
+                    <p class="boss-card-desc">Toxic behemoth spreading decay. Earth-shattering slams.</p>
+                    <div class="boss-card-meta">
+                        <span class="difficulty-badge medium">Medium</span>
+                        <span class="spells-count">25 Casts</span>
+                    </div>
+                    <div class="boss-lock-overlay"><span>🔒 LOCKED</span></div>
+                </div>
+
+                <div class="boss-card" id="boss-card-3" data-boss="3">
+                    <div class="boss-card-level">LEVEL 3</div>
+                    <div class="boss-card-icon reaper-icon">⚰</div>
+                    <h3>The Void Reaper</h3>
+                    <p class="boss-card-desc">Shadow assassin from obsidian rifts. Lethal and fast.</p>
+                    <div class="boss-card-meta">
+                        <span class="difficulty-badge hard">Hard</span>
+                        <span class="spells-count">35 Casts</span>
+                    </div>
+                    <div class="boss-lock-overlay"><span>🔒 LOCKED</span></div>
+                </div>
+
+                <div class="boss-card" id="boss-card-4" data-boss="4">
+                    <div class="boss-card-level">LEVEL 4</div>
+                    <div class="boss-card-icon king-icon">👑</div>
+                    <h3>The Eclipse King</h3>
+                    <p class="boss-card-desc">Sovereign of the dying sun. Commands gravity and fire.</p>
+                    <div class="boss-card-meta">
+                        <span class="difficulty-badge extreme">Extreme</span>
+                        <span class="spells-count">50 Casts</span>
+                    </div>
+                    <div class="boss-lock-overlay"><span>🔒 LOCKED</span></div>
+                </div>
+
+            </div>
+            <div class="boss-select-actions">
+                <button id="btn-boss-back" class="btn btn-secondary">← Change Character</button>
+                <button id="btn-boss-fight" class="btn btn-primary disabled" disabled>⚔ Initiate Duel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       BATTLE INTRO CINEMATIC
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-battle-intro" class="screen">
+        <div class="intro-cinematic">
+            <div class="intro-letterbox top"></div>
+            <div class="intro-content">
+                <div class="intro-vs-line">
+                    <span class="intro-vs-player" id="intro-player-name">Eclipse Knight</span>
+                    <span class="intro-vs-symbol">VS</span>
+                    <span class="intro-vs-boss" id="intro-boss-name">THE BONE WARDEN</span>
+                </div>
+                <div id="intro-boss-title" class="boss-intro-title">Keeper of the Hollow Tomb</div>
+                <div class="intro-divider"></div>
+                <p id="intro-boss-desc" class="boss-intro-lore">He has locked the gates of light. Slay him to release
+                    the dawn.
+                </p>
+            </div>
+            <div class="intro-letterbox bottom"></div>
+            <div class="btn-skip-intro">Click or Press SPACE to Begin</div>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       BATTLE ARENA — MAIN GAMEPLAY
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-battle" class="screen">
+
+        <!-- 3D Scene Canvas (Three.js renders here) -->
+        <div class="arena-3d-container">
+            <canvas id="arena-canvas-3d"
+                style="position:absolute;top:0;left:0;width:100%;height:100%;display:block;"></canvas>
+            <!-- Particle VFX overlay on top of 3D scene -->
+            <canvas id="arena-canvas" class="vfx-overlay"></canvas>
+            <!-- Screen flash overlay -->
+            <div id="canvas-overlay-damage" class="damage-overlay"></div>
+        </div>
+
+        <!-- Player HUD Panel (top-left) -->
+        <div class="hud-player-panel">
+            <div class="hud-portrait-wrap">
+                <div id="player-hud-portrait" class="hud-portrait knight"></div>
+            </div>
+            <div class="hud-bars">
+                <div class="hud-name-row">
+                    <span class="hud-level">LV.<span id="player-hud-level">1</span></span>
+                    <span id="player-hud-name" class="hud-name">Eclipse Knight</span>
+                </div>
+                <div class="bar-container hp">
+                    <div id="player-hp-fill" class="bar-fill hp" style="width:100%"></div>
+                    <span class="bar-text"><span id="player-hp-current">100</span>/<span
+                            id="player-hp-max">100</span></span>
+                </div>
+                <div class="bar-container mana">
+                    <div id="player-mana-fill" class="bar-fill mana" style="width:100%"></div>
+                    <span class="bar-text"><span id="player-mana-current">100</span>/<span
+                            id="player-mana-max">100</span></span>
+                </div>
+                <div class="bar-container xp">
+                    <div id="player-xp-fill" class="bar-fill xp" style="width:0%"></div>
+                    <span class="bar-text">XP <span id="player-xp-current">0</span>/<span
+                            id="player-xp-next">100</span></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Boss HUD Panel (top-right) -->
+        <div class="hud-boss-panel">
+            <div class="hud-bars align-right">
+                <div class="hud-name-row justify-end">
+                    <span id="boss-hud-name" class="hud-name-boss">The Bone Warden</span>
+                </div>
+                <div class="bar-container hp boss-hp-container">
+                    <div id="boss-hp-fill" class="bar-fill hp boss-hp" style="width:100%"></div>
+                    <span class="bar-text"><span id="boss-hp-current">100</span>%</span>
+                </div>
+                <div class="bar-container armor">
+                    <div id="boss-armor-fill" class="bar-fill armor" style="width:100%"></div>
+                    <span class="bar-text">Armor <span id="boss-armor-current">100</span>%</span>
+                </div>
+                <div class="bar-container rage">
+                    <div id="boss-rage-fill" class="bar-fill rage" style="width:0%"></div>
+                    <span class="bar-text">RAGE <span id="boss-rage-current">0</span>/100</span>
+                </div>
+            </div>
+            <div class="hud-portrait-wrap">
+                <div id="boss-hud-portrait" class="hud-portrait warden"></div>
+            </div>
+        </div>
+
+        <!-- BOTTOM HUD -->
+        <div class="battle-bottom-hud">
+
+            <!-- Combo panel -->
+            <div class="combo-panel">
+                <div class="stat-number" id="battle-combo">0</div>
+                <div class="stat-lbl">COMBO</div>
+            </div>
+
+            <!-- Center spell prompt -->
+            <div class="spell-prompt-panel">
+                <div class="spell-instruction">CAST THIS SPELL</div>
+                <div class="spell-name-banner" id="current-spell-name">IRON ROOTS</div>
+                <div class="spell-guide-row">
+                    <div class="spell-visual-guide">
+                        <canvas id="spell-guide-canvas" width="100" height="100"></canvas>
+                    </div>
+                    <div class="spell-progress-info">
+                        <div id="spell-exercise-type" class="exercise-type">Squat Hold</div>
+                        <div class="spell-progress-bar-wrapper">
+                            <div id="spell-hold-progress" class="spell-hold-progress-bar"></div>
+                        </div>
+                        <div class="spell-timer-text">Key <kbd id="spell-key-hint">1</kbd> · Hold <span
+                                id="spell-timer-seconds">3</span>s</div>
+                    </div>
+                </div>
+                <div class="session-progress">
+                    Progress: <span id="session-count-current">0</span> / <span id="session-count-target">15</span>
+                    spells
+                </div>
+            </div>
+
+            <!-- Streak panel -->
+            <div class="streak-panel">
+                <div class="stat-number text-gold" id="battle-streak">0</div>
+                <div class="stat-lbl">STREAK</div>
+            </div>
+
+        </div>
+
+        <!-- Runic key ring (bottom-center overlay) -->
+        <div class="runic-spell-wheel">
+            <div class="rune-slot" id="rune-0" title="0 - Demon Knee">0</div>
+            <div class="rune-slot" id="rune-1" title="1 - Iron Roots">1</div>
+            <div class="rune-slot" id="rune-2" title="2 - Earth Stance">2</div>
+            <div class="rune-slot" id="rune-3" title="3 - Left Fang">3</div>
+            <div class="rune-slot" id="rune-4" title="4 - Right Fang">4</div>
+            <div class="rune-slot" id="rune-5" title="5 - Storm Wings">5</div>
+            <div class="rune-slot" id="rune-6" title="6 - Heaven's Gate">6</div>
+            <div class="rune-slot" id="rune-7" title="7 -   ">7</div>
+            <div class="rune-slot" id="rune-8" title="8 - Wind Bend">8</div>
+            <div class="rune-slot" id="rune-9" title="9 - Shadow Strike">9</div>
+        </div>
+
+        <!-- Loading overlay while 3D models load -->
+        <div id="battle-loading-overlay" class="battle-loading-overlay">
+            <div class="battle-loading-content">
+                <div class="battle-loading-spinner"></div>
+                <p>Summoning combatants...</p>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       VICTORY SCREEN
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-victory" class="screen">
+        <div class="victory-bg-overlay"></div>
+        <div class="modal-container victory-container">
+            <div class="victory-rays"></div>
+            <h1 class="victory-heading" data-text="VICTORY">VICTORY</h1>
+            <p id="victory-boss-defeated" class="victory-subtitle">The Bone Warden Has Fallen</p>
+            <div class="victory-stats-grid">
+                <div class="victory-stat-item">
+                    <span class="v-label">XP Gained</span>
+                    <span class="v-value" id="v-xp">+250</span>
+                </div>
+                <div class="victory-stat-item">
+                    <span class="v-label">Accuracy</span>
+                    <span class="v-value" id="v-accuracy">94%</span>
+                </div>
+                <div class="victory-stat-item">
+                    <span class="v-label">Spells Cast</span>
+                    <span class="v-value" id="v-count">15</span>
+                </div>
+                <div class="victory-stat-item">
+                    <span class="v-label">Damage Taken</span>
+                    <span class="v-value" id="v-damage">45</span>
+                </div>
+                <div class="victory-stat-item">
+                    <span class="v-label">Best Streak</span>
+                    <span class="v-value text-gold" id="v-streak">12</span>
+                </div>
+                <div class="victory-stat-item">
+                    <span class="v-label">Est. Calories</span>
+                    <span class="v-value" id="v-calories">32 kcal</span>
+                </div>
+            </div>
+            <div class="rank-container">
+                <span class="rank-lbl">RANK</span>
+                <div class="rank-badge" id="v-rank">S</div>
+            </div>
+            <div class="victory-actions">
+                <button id="btn-victory-menu" class="btn btn-secondary">Main Menu</button>
+                <button id="btn-victory-next" class="btn btn-primary">Next Boss ⚔</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       DEFEAT SCREEN
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-defeat" class="screen">
+        <div class="defeat-bg-overlay"></div>
+        <div class="modal-container defeat-container">
+            <h1 class="defeat-heading" data-text="SLAIN">SLAIN</h1>
+            <p class="defeat-subtitle">The darkness consumes you...</p>
+            <div class="defeat-grave-decor">
+                <div class="grave-cross">†</div>
+            </div>
+            <div class="defeat-actions">
+                <button id="btn-defeat-retry" class="btn btn-primary">⚔ Rise Again</button>
+                <button id="btn-defeat-menu" class="btn btn-secondary">Return to Menu</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════
+       ENDING SCREEN
+  ═══════════════════════════════════════════════════ -->
+    <div id="screen-ending" class="screen">
+        <div class="ending-container">
+            <div class="ending-text-line glitch-text" data-text="ECLIPSE BROKEN.">ECLIPSE BROKEN.</div>
+            <div class="ending-text-line sub-line text-gold">THE DAWN RETURNS.</div>
+            <div class="ending-credits-roll scrollable">
+                <div class="credit-item">
+                    <h3>ECLIPSE RISING</h3>
+                    <p>The dawn has been restored. The Eclipse King is no more.</p>
+                </div>
+                <div class="credit-item">
+                    <h3>Ascendant</h3>
+                    <p id="ending-char-class">Eclipse Knight</p>
+                </div>
+                <div class="credit-item">
+                    <h3>Total Exercises</h3>
+                    <p><span id="ending-total-exercises">0</span> spells cast</p>
+                </div>
+                <div class="credit-item">
+                    <h3>Calories Burned</h3>
+                    <p><span id="ending-calories">0</span> kcal</p>
+                </div>
+                <div class="credit-item">
+                    <p>© 2026 Eclipse Rising · Hackathon Edition</p>
+                </div>
+            </div>
+            <button id="btn-ending-restart" class="btn btn-primary">✦ Rise Anew</button>
+        </div>
+    </div>
+
+    <!-- Main Game Script -->
+    <script type="module" src="js/game.js?v=6"></script>
+</body>
+
+</html>
